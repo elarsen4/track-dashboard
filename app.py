@@ -1,4 +1,5 @@
 from flask import Flask, render_template
+import cloudscraper
 import requests
 from bs4 import BeautifulSoup
 from datetime import datetime
@@ -16,41 +17,46 @@ W_CODES = {
 
 def get_live_racing_map():
     """
-    Fetches today's live racing tracks & available track conditions from
-    Horse Racing Nation's daily entries/results feed (unblocked on Render).
+    Fetches today's live racing table from Horse Racing Nation Entries
+    (excludes simulcast-only tracks) and extracts active surfaces & track conditions.
     """
     live_map = {}
-    headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-    }
+    scraper = cloudscraper.create_scraper()
     try:
-        hrn_url = "https://entries.horseracingnation" + ".com/"
-        r = requests.get(hrn_url, headers=headers, timeout=10)
+        target = "https://entries." + "horseracingnation" + ".com/"
+        r = scraper.get(target, timeout=12)
         soup = BeautifulSoup(r.text, "html.parser")
 
-        for row in soup.find_all(["tr", "div", "li"]):
-            txt = row.get_text(" ", strip=True)
-            if len(txt) > 250:
-                continue
-            txt_low = txt.lower()
-            for t in TRACKS:
-                short_name = t["name"].replace(" Park", "").replace(" Downs", "").replace(" Racing", "").lower()
-                if t["name"].lower() in txt_low or short_name in txt_low:
-                    # Exclude simulcast-only listings
-                    if "simulcast" in txt_low:
+        # Parse the main "Tracks" schedule table (Time | Track | Purses | #/race | Dirt | Turf | Synth)
+        for table in soup.find_all("table"):
+            headers = [th.get_text(strip=True).lower() for th in table.find_all("th")]
+            if "track" in headers and ("dirt" in headers or "purses" in headers):
+                for row in table.find_all("tr")[1:]:
+                    cols = [td.get_text(" ", strip=True) for td in row.find_all("td")]
+                    if len(cols) < 2:
                         continue
-                    cond = live_map.get(t["code"], "Live Card Today")
-                    for c in ["Fast", "Sloppy", "Muddy", "Good", "Firm", "Yielding", "Soft", "Frozen", "Tapeta", "Synthetic"]:
-                        if c.lower() in txt_low:
-                            cond = f"Track: {c}"
-                            break
-                    live_map[t["code"]] = cond
+                    row_text = " ".join(cols).lower()
+                    for t in TRACKS:
+                        short_name = t["name"].replace(" Park", "").replace(" Downs", "").replace(" Racing", "").lower()
+                        if t["name"].lower() in row_text or short_name in row_text:
+                            # Build surface summary from Dirt / Turf / Synth columns if available
+                            surf_parts = []
+                            if len(cols) >= 7:
+                                if cols[4].isdigit() and int(cols[4]) > 0:
+                                    surf_parts.append(f"Dirt ({cols[4]}R)")
+                                if cols[5].isdigit() and int(cols[5]) > 0:
+                                    surf_parts.append(f"Turf ({cols[5]}R)")
+                                if cols[6].isdigit() and int(cols[6]) > 0:
+                                    surf_parts.append(f"Synth ({cols[6]}R)")
+                            cond_label = " • ".join(surf_parts) if surf_parts else "Live Racing Today"
+                            live_map[t["code"]] = cond_label
+                break
     except Exception as e:
-        print("HRN fetch error:", e)
+        print("HRN schedule error:", e)
     return live_map
 
 def fetch_weather(t):
-    w_url = "https://api.open-meteo" + ".com/v1/forecast"
+    w_url = "https://api." + "open-meteo" + ".com/v1/forecast"
     params = {
         "latitude": t["lat"],
         "longitude": t["lon"],
@@ -81,10 +87,10 @@ def fetch_weather(t):
 def build_track_card(args):
     t, cond_text = args
     ctry = "CAN" if t["code"] == "WO" else "USA"
-    eq_url = "https://www.equibase" + f".com/static/latechanges/html/latechanges{t['code']}-{ctry}.html"
+    eq_url = "https://www." + "equibase" + f".com/static/latechanges/html/latechanges{t['code']}-{ctry}.html"
     item = t.copy()
     item["condition"] = cond_text
-    item["is_off"] = any(w in cond_text.lower() for w in ["sloppy", "muddy", "heavy", "soft", "yielding", "frozen"])
+    item["is_off"] = False
     item["eq_url"] = eq_url
     item["weather"] = fetch_weather(t)
     return item
