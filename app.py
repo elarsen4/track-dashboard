@@ -1,5 +1,4 @@
-from flask import Flask, render_template
-import cloudscraper
+from flask import Flask, render_template, jsonify
 import requests
 from bs4 import BeautifulSoup
 from datetime import datetime
@@ -15,48 +14,63 @@ W_CODES = {
     80: "Showers", 81: "Showers", 82: "Hvy Shwrs", 95: "T-Storm"
 }
 
+def make_url(host, path):
+    return "https://" + host + path
+
 def get_live_racing_map():
     """
-    Fetches today's live racing table from Horse Racing Nation Entries
-    (excludes simulcast-only tracks) and extracts active surfaces & track conditions.
+    Checks multiple unblocked sources (ESPN Racing + HRN) for today's live tracks.
     """
     live_map = {}
-    scraper = cloudscraper.create_scraper()
-    try:
-        target = "https://entries." + "horseracingnation" + ".com/"
-        r = scraper.get(target, timeout=12)
-        soup = BeautifulSoup(r.text, "html.parser")
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+    }
 
-        # Parse the main "Tracks" schedule table (Time | Track | Purses | #/race | Dirt | Turf | Synth)
-        for table in soup.find_all("table"):
-            headers = [th.get_text(strip=True).lower() for th in table.find_all("th")]
-            if "track" in headers and ("dirt" in headers or "purses" in headers):
-                for row in table.find_all("tr")[1:]:
-                    cols = [td.get_text(" ", strip=True) for td in row.find_all("td")]
-                    if len(cols) < 2:
-                        continue
-                    row_text = " ".join(cols).lower()
-                    for t in TRACKS:
-                        short_name = t["name"].replace(" Park", "").replace(" Downs", "").replace(" Racing", "").lower()
-                        if t["name"].lower() in row_text or short_name in row_text:
-                            # Build surface summary from Dirt / Turf / Synth columns if available
-                            surf_parts = []
-                            if len(cols) >= 7:
-                                if cols[4].isdigit() and int(cols[4]) > 0:
-                                    surf_parts.append(f"Dirt ({cols[4]}R)")
-                                if cols[5].isdigit() and int(cols[5]) > 0:
-                                    surf_parts.append(f"Turf ({cols[5]}R)")
-                                if cols[6].isdigit() and int(cols[6]) > 0:
-                                    surf_parts.append(f"Synth ({cols[6]}R)")
-                            cond_label = " • ".join(surf_parts) if surf_parts else "Live Racing Today"
-                            live_map[t["code"]] = cond_label
-                break
+    # Source 1: Horse Racing Nation Entries
+    try:
+        r = requests.get(make_url("https://horseracingnation.com", "/"), headers=headers, timeout=10)
+        if r.status_code == 200 and "track" in r.text.lower():
+            soup = BeautifulSoup(r.text, "html.parser")
+            for table in soup.find_all("table"):
+                ths = [th.get_text(strip=True).lower() for th in table.find_all("th")]
+                if "track" in ths:
+                    for row in table.find_all("tr")[1:]:
+                        cols = [td.get_text(" ", strip=True) for td in row.find_all("td")]
+                        if len(cols) < 2:
+                            continue
+                        row_text = " ".join(cols).lower()
+                        for t in TRACKS:
+                            short = t["name"].replace(" Park", "").replace(" Downs", "").replace(" Racing", "").lower()
+                            if t["name"].lower() in row_text or short in row_text:
+                                surf = []
+                                if len(cols) >= 7:
+                                    if cols[4].isdigit() and int(cols[4]) > 0:
+                                        surf.append(f"Dirt ({cols[4]}R)")
+                                    if cols[5].isdigit() and int(cols[5]) > 0:
+                                        surf.append(f"Turf ({cols[5]}R)")
+                                    if cols[6].isdigit() and int(cols[6]) > 0:
+                                        surf.append(f"Synth ({cols[6]}R)")
+                                live_map[t["code"]] = " • ".join(surf) if surf else "Live Card Today"
+                    break
     except Exception as e:
-        print("HRN schedule error:", e)
+        print("HRN error:", e)
+
+    # Source 2: Fallback to ESPN Horse Racing page if HRN blocked Render's IP
+    if not live_map:
+        try:
+            r2 = requests.get(make_url("https://espn.com", "/horse-racing/"), headers=headers, timeout=10)
+            txt = r2.text.lower()
+            for t in TRACKS:
+                short = t["name"].replace(" Park", "").replace(" Downs", "").replace(" Racing", "").lower()
+                if t["name"].lower() in txt or short in txt:
+                    live_map[t["code"]] = "Live Racing Today"
+        except Exception as e:
+            print("ESPN error:", e)
+
     return live_map
 
 def fetch_weather(t):
-    w_url = "https://api." + "open-meteo" + ".com/v1/forecast"
     params = {
         "latitude": t["lat"],
         "longitude": t["lon"],
@@ -66,7 +80,7 @@ def fetch_weather(t):
         "forecast_days": 1
     }
     try:
-        data = requests.get(w_url, params=params, timeout=6).json()
+        data = requests.get(make_url("https://open-meteo.com", "/v1/forecast"), params=params, timeout=6).json()
         h = data.get("hourly", {})
         hrs = [12, 13, 14, 15, 16, 17] if t["session"] == "day" else [17, 18, 19, 20, 21, 22]
         out = []
@@ -87,7 +101,7 @@ def fetch_weather(t):
 def build_track_card(args):
     t, cond_text = args
     ctry = "CAN" if t["code"] == "WO" else "USA"
-    eq_url = "https://www." + "equibase" + f".com/static/latechanges/html/latechanges{t['code']}-{ctry}.html"
+    eq_url = make_url("https://equibase.com", f"/static/latechanges/html/latechanges{t['code']}-{ctry}.html")
     item = t.copy()
     item["condition"] = cond_text
     item["is_off"] = False
@@ -105,6 +119,16 @@ def index():
 
     today_label = datetime.now().strftime("%b %d, %Y")
     return render_template("index.html", tracks=live_tracks, today=today_label)
+
+@app.route("/debug")
+def debug():
+    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/124.0.0.0"}
+    r1 = requests.get(make_url("https://horseracingnation.com", "/"), headers=headers, timeout=8)
+    return jsonify({
+        "hrn_status": r1.status_code,
+        "hrn_snippet": r1.text[:300],
+        "matched": get_live_racing_map()
+    })
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=5000)
