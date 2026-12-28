@@ -1,5 +1,7 @@
 from flask import Flask, render_template, jsonify
+from curl_cffi import requests as cffi_requests
 import requests
+import re
 from bs4 import BeautifulSoup
 from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor
@@ -15,20 +17,17 @@ W_CODES = {
 }
 
 HRN_URL = "https://entries.horseracingnation" + ".com/"
-ESPN_URL = "https://www.espn" + ".com/horse-racing/"
 WEATHER_URL = "https://api.open-meteo" + ".com/v1/forecast"
 
 def get_live_racing_map():
+    """
+    Uses Chrome TLS impersonation (curl_cffi) to read today's live tracks table
+    from Horse Racing Nation Entries (excludes simulcast-only and dark tracks).
+    """
     live_map = {}
-    headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
-    }
-
-    # Source 1: Horse Racing Nation Entries (live tracks table)
     try:
-        r = requests.get(HRN_URL, headers=headers, timeout=10)
-        if r.status_code == 200 and "track" in r.text.lower():
+        r = cffi_requests.get(HRN_URL, impersonate="chrome", timeout=12)
+        if r.status_code == 200:
             soup = BeautifulSoup(r.text, "html.parser")
             for table in soup.find_all("table"):
                 ths = [th.get_text(strip=True).lower() for th in table.find_all("th")]
@@ -52,21 +51,30 @@ def get_live_racing_map():
                                 live_map[t["code"]] = " • ".join(surf) if surf else "Live Card Today"
                     break
     except Exception as e:
-        print("HRN error:", e)
-
-    # Source 2: Fallback to ESPN Horse Racing
-    if not live_map:
-        try:
-            r2 = requests.get(ESPN_URL, headers=headers, timeout=10)
-            txt = r2.text.lower()
-            for t in TRACKS:
-                short = t["name"].replace(" Park", "").replace(" Downs", "").replace(" Racing", "").lower()
-                if t["name"].lower() in txt or short in txt:
-                    live_map[t["code"]] = "Live Racing Today"
-        except Exception as e:
-            print("ESPN error:", e)
-
+        print("HRN cffi error:", e)
     return live_map
+
+def get_equibase_condition(t, fallback_label):
+    """Fetches official Dirt/Turf/Tapeta rating from Equibase Late Changes."""
+    ctry = "CAN" if t["code"] == "WO" else "USA"
+    eq_time_url = "https://www.equibase" + f".com/static/latechanges/html/latechangesByTime{t['code']}-{ctry}.html"
+    try:
+        r = cffi_requests.get(eq_time_url, impersonate="chrome", timeout=8)
+        if r.status_code == 200:
+            matches = re.findall(
+                r"Current (Dirt|Turf|All Weather) Track Condition - [^<]*?changed to ([A-Za-z ]+)",
+                r.text,
+                re.IGNORECASE
+            )
+            found = {}
+            for surf, val in matches:
+                label = "Tapeta" if surf.lower() == "all weather" else surf.title()
+                found[label] = val.strip().title()
+            if found:
+                return " • ".join(f"{k}: {v}" for k, v in found.items())
+    except Exception:
+        pass
+    return fallback_label
 
 def fetch_weather(t):
     params = {
@@ -97,12 +105,13 @@ def fetch_weather(t):
         return []
 
 def build_track_card(args):
-    t, cond_text = args
+    t, fallback_label = args
     ctry = "CAN" if t["code"] == "WO" else "USA"
     eq_url = "https://www.equibase" + f".com/static/latechanges/html/latechanges{t['code']}-{ctry}.html"
+    cond_text = get_equibase_condition(t, fallback_label)
     item = t.copy()
     item["condition"] = cond_text
-    item["is_off"] = False
+    item["is_off"] = any(w in cond_text.lower() for w in ["sloppy", "muddy", "heavy", "soft", "yielding", "frozen"])
     item["eq_url"] = eq_url
     item["weather"] = fetch_weather(t)
     return item
@@ -120,16 +129,15 @@ def index():
 
 @app.route("/debug")
 def debug():
-    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/124.0.0.0"}
-    info = {}
-    for name, url in [("hrn", HRN_URL), ("espn", ESPN_URL)]:
-        try:
-            r = requests.get(url, headers=headers, timeout=8)
-            info[name] = {"status": r.status_code, "url": url, "snippet": r.text[:250]}
-        except Exception as e:
-            info[name] = {"error": str(e)}
-    info["matched"] = get_live_racing_map()
-    return jsonify(info)
+    try:
+        r = cffi_requests.get(HRN_URL, impersonate="chrome", timeout=10)
+        return jsonify({
+            "status": r.status_code,
+            "matched": get_live_racing_map(),
+            "snippet": r.text[:250]
+        })
+    except Exception as e:
+        return jsonify({"error": str(e)})
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=5000)
