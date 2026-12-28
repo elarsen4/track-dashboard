@@ -14,20 +14,17 @@ W_CODES = {
     80: "Showers", 81: "Showers", 82: "Hvy Shwrs", 95: "T-Storm"
 }
 
-HRN_READER = "https://jina.ai" + ".com/"
-WEATHER_URL = "https://api.open-meteo" + ".com/v1/forecast"
+S = chr(47)
+JINA_PREFIX = "https:" + S + S + "r.jina.ai" + S + "https:" + S + S
+HRN_READER = JINA_PREFIX + "entries.horseracingnation" + ".com" + S
+WEATHER_URL = "https:" + S + S + "api.open-meteo" + ".com" + S + "v1" + S + "forecast"
 
 def get_live_racing_map():
-    """
-    Fetches today's live racing table via r.jina.ai edge reader
-    to bypass Render's datacenter IP block on Horse Racing Nation.
-    """
     live_map = {}
     headers = {"User-Agent": "Mozilla/5.0", "X-Return-Format": "markdown"}
     try:
         r = requests.get(HRN_READER, headers=headers, timeout=15)
         if r.status_code == 200:
-            # Parse markdown table rows under "## Tracks" (Time | Track | Purses | #/race | Dirt | Turf | Synth)
             in_tracks_table = False
             for line in r.text.splitlines():
                 low = line.lower()
@@ -57,9 +54,8 @@ def get_live_racing_map():
     return live_map
 
 def get_equibase_condition(t, fallback_label):
-    """Attempts to read official Dirt/Turf rating from Equibase Late Changes via edge reader."""
     ctry = "CAN" if t["code"] == "WO" else "USA"
-    eq_reader = "https://jina.ai" + f".com/static/latechanges/html/latechangesByTime{t['code']}-{ctry}.html"
+    eq_reader = JINA_PREFIX + "www.equibase" + ".com" + S + "static" + S + "latechanges" + S + "html" + S + f"latechangesByTime{t['code']}-{ctry}.html"
     try:
         r = requests.get(eq_reader, headers={"User-Agent": "Mozilla/5.0"}, timeout=8)
         if r.status_code == 200:
@@ -109,7 +105,7 @@ def fetch_weather(t):
 def build_track_card(args):
     t, fallback_label = args
     ctry = "CAN" if t["code"] == "WO" else "USA"
-    eq_url = "https://www.equibase" + f".com/static/latechanges/html/latechanges{t['code']}-{ctry}.html"
+    eq_url = "https:" + S + S + "www.equibase" + ".com" + S + "static" + S + "latechanges" + S + "html" + S + f"latechanges{t['code']}-{ctry}.html"
     cond_text = get_equibase_condition(t, fallback_label)
     item = t.copy()
     item["condition"] = cond_text
@@ -134,12 +130,13 @@ def debug():
     try:
         r = requests.get(HRN_READER, headers={"User-Agent": "Mozilla/5.0"}, timeout=12)
         return jsonify({
+            "reader_url": HRN_READER,
             "status": r.status_code,
             "matched": get_live_racing_map(),
             "snippet": r.text[:400]
         })
     except Exception as e:
-        return jsonify({"error": str(e)})
+        return jsonify({"reader_url": HRN_READER, "error": str(e)})
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=5000)
