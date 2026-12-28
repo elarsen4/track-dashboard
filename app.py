@@ -1,6 +1,6 @@
 from flask import Flask, render_template
 import requests
-import re
+from bs4 import BeautifulSoup
 from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor
 from tracks import TRACKS
@@ -14,45 +14,40 @@ W_CODES = {
     80: "Showers", 81: "Showers", 82: "Hvy Shwrs", 95: "T-Storm"
 }
 
-def check_track(t):
-    ctry = "CAN" if t["code"] == "WO" else "USA"
-    eq_host = "https://www.equibase" + ".com"
-    eq_dir = "/static/latechanges/html/"
-    eq_url = eq_host + eq_dir + f"latechanges{t['code']}-{ctry}.html"
-    eq_time_url = eq_host + eq_dir + f"latechangesByTime{t['code']}-{ctry}.html"
-
-    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
-    is_live = False
-    cond_text = "Conditions Not Posted Yet"
-
+def get_live_racing_map():
+    """
+    Fetches today's live racing tracks & available track conditions from
+    Horse Racing Nation's daily entries/results feed (unblocked on Render).
+    """
+    live_map = {}
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+    }
     try:
-        r = requests.get(eq_time_url, headers=headers, timeout=6)
-        if r.status_code == 200 and ("Race 1" in r.text or "Late Changes" in r.text):
-            today_str = datetime.now().strftime("%B %-d, %Y")
-            today_alt = datetime.now().strftime("%b %-d, %Y")
-            if today_str in r.text or today_alt in r.text or "Post Time" in r.text:
-                is_live = True
-                matches = re.findall(
-                    r"Current (Dirt|Turf|All Weather) Track Condition - [^<]*?changed to ([A-Za-z ]+)",
-                    r.text,
-                    re.IGNORECASE
-                )
-                found = {}
-                for surf, val in matches:
-                    label = "Tapeta" if surf.lower() == "all weather" else surf.title()
-                    found[label] = val.strip().title()
-                if found:
-                    cond_text = " • ".join(f"{k}: {v}" for k, v in found.items())
-    except Exception:
-        pass
+        hrn_url = "https://entries.horseracingnation" + ".com/"
+        r = requests.get(hrn_url, headers=headers, timeout=10)
+        soup = BeautifulSoup(r.text, "html.parser")
 
-    item = t.copy()
-    item["is_live"] = is_live
-    item["condition"] = cond_text
-    item["is_off"] = any(w in cond_text.lower() for w in ["sloppy", "muddy", "heavy", "soft", "yielding", "frozen"])
-    item["eq_url"] = eq_url
-    item["weather"] = fetch_weather(t) if is_live else []
-    return item
+        for row in soup.find_all(["tr", "div", "li"]):
+            txt = row.get_text(" ", strip=True)
+            if len(txt) > 250:
+                continue
+            txt_low = txt.lower()
+            for t in TRACKS:
+                short_name = t["name"].replace(" Park", "").replace(" Downs", "").replace(" Racing", "").lower()
+                if t["name"].lower() in txt_low or short_name in txt_low:
+                    # Exclude simulcast-only listings
+                    if "simulcast" in txt_low:
+                        continue
+                    cond = live_map.get(t["code"], "Live Card Today")
+                    for c in ["Fast", "Sloppy", "Muddy", "Good", "Firm", "Yielding", "Soft", "Frozen", "Tapeta", "Synthetic"]:
+                        if c.lower() in txt_low:
+                            cond = f"Track: {c}"
+                            break
+                    live_map[t["code"]] = cond
+    except Exception as e:
+        print("HRN fetch error:", e)
+    return live_map
 
 def fetch_weather(t):
     w_url = "https://api.open-meteo" + ".com/v1/forecast"
@@ -83,11 +78,25 @@ def fetch_weather(t):
     except Exception:
         return []
 
+def build_track_card(args):
+    t, cond_text = args
+    ctry = "CAN" if t["code"] == "WO" else "USA"
+    eq_url = "https://www.equibase" + f".com/static/latechanges/html/latechanges{t['code']}-{ctry}.html"
+    item = t.copy()
+    item["condition"] = cond_text
+    item["is_off"] = any(w in cond_text.lower() for w in ["sloppy", "muddy", "heavy", "soft", "yielding", "frozen"])
+    item["eq_url"] = eq_url
+    item["weather"] = fetch_weather(t)
+    return item
+
 @app.route("/")
 def index():
+    live_map = get_live_racing_map()
+    tasks = [(t, live_map[t["code"]]) for t in TRACKS if t["code"] in live_map]
+
     with ThreadPoolExecutor(max_workers=10) as pool:
-        results = list(pool.map(check_track, TRACKS))
-    live_tracks = [r for r in results if r["is_live"]]
+        live_tracks = list(pool.map(build_track_card, tasks))
+
     today_label = datetime.now().strftime("%b %d, %Y")
     return render_template("index.html", tracks=live_tracks, today=today_label)
 
