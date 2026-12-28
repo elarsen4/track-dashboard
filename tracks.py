@@ -1,0 +1,21 @@
+TRACKS = [
+    {"name": "Belmont Park", "loc": "Elmont, NY", "lat": 40.7145, "lon": -73.7224, "tz": "America/New_York", "session": "day", "code": "BEL"},
+    {"name": "Charles Town", "loc": "Charles Town, WV", "lat": 39.2912, "lon": -77.8511, "tz": "America/New_York", "session": "night", "code": "CT"},
+    {"name": "Churchill Downs", "loc": "Louisville, KY", "lat": 38.2028, "lon": -85.7702, "tz": "America/New_York", "session": "day", "code": "CD"},
+    {"name": "Del Mar", "loc": "Del Mar, CA", "lat": 32.9760, "lon": -117.2625, "tz": "America/Los_Angeles", "session": "day", "code": "DMR"},
+    {"name": "Delta Downs", "loc": "Vinton, LA", "lat": 30.1818, "lon": -93.5938, "tz": "America/Chicago", "session": "night", "code": "DED"},
+    {"name": "Gulfstream Park", "loc": "Hallandale Beach, FL", "lat": 25.9781, "lon": -80.1381, "tz": "America/New_York", "session": "day", "code": "GP"},
+    {"name": "Horseshoe Indianapolis", "loc": "Shelbyville, IN", "lat": 39.5891, "lon": -85.8266, "tz": "America/New_York", "session": "day", "code": "IND"},
+    {"name": "Keeneland", "loc": "Lexington, KY", "lat": 38.0465, "lon": -84.6067, "tz": "America/New_York", "session": "day", "code": "KEE"},
+    {"name": "Laurel Park", "loc": "Laurel, MD", "lat": 39.0970, "lon": -76.8330, "tz": "America/New_York", "session": "day", "code": "LRL"},
+    {"name": "Mountaineer Park", "loc": "New Cumberland, WV", "lat": 40.5786, "lon": -80.6596, "tz": "America/New_York", "session": "night", "code": "MNR"},
+    {"name": "Parx Racing", "loc": "Bensalem, PA", "lat": 40.1190, "lon": -74.9507, "tz": "America/New_York", "session": "day", "code": "PRX"},
+    {"name": "Penn National", "loc": "Grantville, PA", "lat": 40.3768, "lon": -76.6788, "tz": "America/New_York", "session": "night", "code": "PEN"},
+    {"name": "Santa Anita Park", "loc": "Arcadia, CA", "lat": 34.1394, "lon": -118.0436, "tz": "America/Los_Angeles", "session": "day", "code": "SA"},
+    {"name": "Saratoga", "loc": "Saratoga Springs, NY", "lat": 43.0734, "lon": -73.7694, "tz": "America/New_York", "session": "day", "code": "SAR"},
+    {"name": "Woodbine", "loc": "Etobicoke, ON", "lat": 43.7126, "lon": -79.6022, "tz": "America/Toronto", "session": "day", "code": "WO"},
+    {"name": "Tampa Bay Downs", "loc": "Tampa, FL", "lat": 28.0472, "lon": -82.6481, "tz": "America/New_York", "session": "day", "code": "TAM"},
+    {"name": "Turfway Park", "loc": "Florence, KY", "lat": 39.0069, "lon": -84.6373, "tz": "America/New_York", "session": "night", "code": "TP"},
+    {"name": "Fair Grounds", "loc": "New Orleans, LA", "lat": 29.9830, "lon": -90.0818, "tz": "America/Chicago", "session": "day", "code": "FG"},
+    {"name": "Turf Paradise", "loc": "Phoenix, AZ", "lat": 33.6331, "lon": -112.1009, "tz": "America/Phoenix", "session": "day", "code": "TUP"}
+]
