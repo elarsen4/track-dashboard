@@ -1,8 +1,6 @@
 from flask import Flask, render_template, jsonify
-from curl_cffi import requests as cffi_requests
 import requests
 import re
-from bs4 import BeautifulSoup
 from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor
 from tracks import TRACKS
@@ -16,26 +14,31 @@ W_CODES = {
     80: "Showers", 81: "Showers", 82: "Hvy Shwrs", 95: "T-Storm"
 }
 
-HRN_URL = "https://entries.horseracingnation" + ".com/"
+HRN_READER = "https://jina.ai" + ".com/"
 WEATHER_URL = "https://api.open-meteo" + ".com/v1/forecast"
 
 def get_live_racing_map():
     """
-    Uses Chrome TLS impersonation (curl_cffi) to read today's live tracks table
-    from Horse Racing Nation Entries (excludes simulcast-only and dark tracks).
+    Fetches today's live racing table via r.jina.ai edge reader
+    to bypass Render's datacenter IP block on Horse Racing Nation.
     """
     live_map = {}
+    headers = {"User-Agent": "Mozilla/5.0", "X-Return-Format": "markdown"}
     try:
-        r = cffi_requests.get(HRN_URL, impersonate="chrome", timeout=12)
+        r = requests.get(HRN_READER, headers=headers, timeout=15)
         if r.status_code == 200:
-            soup = BeautifulSoup(r.text, "html.parser")
-            for table in soup.find_all("table"):
-                ths = [th.get_text(strip=True).lower() for th in table.find_all("th")]
-                if "track" in ths:
-                    for row in table.find_all("tr")[1:]:
-                        cols = [td.get_text(" ", strip=True) for td in row.find_all("td")]
-                        if len(cols) < 2:
-                            continue
+            # Parse markdown table rows under "## Tracks" (Time | Track | Purses | #/race | Dirt | Turf | Synth)
+            in_tracks_table = False
+            for line in r.text.splitlines():
+                low = line.lower()
+                if "## tracks" in low:
+                    in_tracks_table = True
+                    continue
+                if in_tracks_table and line.startswith("## "):
+                    break
+                if in_tracks_table and "|" in line:
+                    cols = [c.strip() for c in line.split("|") if c.strip()]
+                    if len(cols) >= 2:
                         row_text = " ".join(cols).lower()
                         for t in TRACKS:
                             short = t["name"].replace(" Park", "").replace(" Downs", "").replace(" Racing", "").lower()
@@ -49,20 +52,19 @@ def get_live_racing_map():
                                     if cols[6].isdigit() and int(cols[6]) > 0:
                                         surf.append(f"Synth ({cols[6]}R)")
                                 live_map[t["code"]] = " • ".join(surf) if surf else "Live Card Today"
-                    break
     except Exception as e:
-        print("HRN cffi error:", e)
+        print("Reader fetch error:", e)
     return live_map
 
 def get_equibase_condition(t, fallback_label):
-    """Fetches official Dirt/Turf/Tapeta rating from Equibase Late Changes."""
+    """Attempts to read official Dirt/Turf rating from Equibase Late Changes via edge reader."""
     ctry = "CAN" if t["code"] == "WO" else "USA"
-    eq_time_url = "https://www.equibase" + f".com/static/latechanges/html/latechangesByTime{t['code']}-{ctry}.html"
+    eq_reader = "https://jina.ai" + f".com/static/latechanges/html/latechangesByTime{t['code']}-{ctry}.html"
     try:
-        r = cffi_requests.get(eq_time_url, impersonate="chrome", timeout=8)
+        r = requests.get(eq_reader, headers={"User-Agent": "Mozilla/5.0"}, timeout=8)
         if r.status_code == 200:
             matches = re.findall(
-                r"Current (Dirt|Turf|All Weather) Track Condition - [^<]*?changed to ([A-Za-z ]+)",
+                r"Current (Dirt|Turf|All Weather) Track Condition - [^\n]*?changed to ([A-Za-z ]+)",
                 r.text,
                 re.IGNORECASE
             )
@@ -130,11 +132,11 @@ def index():
 @app.route("/debug")
 def debug():
     try:
-        r = cffi_requests.get(HRN_URL, impersonate="chrome", timeout=10)
+        r = requests.get(HRN_READER, headers={"User-Agent": "Mozilla/5.0"}, timeout=12)
         return jsonify({
             "status": r.status_code,
             "matched": get_live_racing_map(),
-            "snippet": r.text[:250]
+            "snippet": r.text[:400]
         })
     except Exception as e:
         return jsonify({"error": str(e)})
