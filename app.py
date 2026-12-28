@@ -14,13 +14,11 @@ W_CODES = {
     80: "Showers", 81: "Showers", 82: "Hvy Shwrs", 95: "T-Storm"
 }
 
-def make_url(host, path):
-    return "https://" + host + path
+HRN_URL = "https://horseracingnation.com"
+ESPN_URL = "https://espn.com"
+WEATHER_URL = "https://open-meteo.com"
 
 def get_live_racing_map():
-    """
-    Checks multiple unblocked sources (ESPN Racing + HRN) for today's live tracks.
-    """
     live_map = {}
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
@@ -29,7 +27,7 @@ def get_live_racing_map():
 
     # Source 1: Horse Racing Nation Entries
     try:
-        r = requests.get(make_url("https://horseracingnation.com", "/"), headers=headers, timeout=10)
+        r = requests.get(HRN_URL, headers=headers, timeout=10)
         if r.status_code == 200 and "track" in r.text.lower():
             soup = BeautifulSoup(r.text, "html.parser")
             for table in soup.find_all("table"):
@@ -56,10 +54,10 @@ def get_live_racing_map():
     except Exception as e:
         print("HRN error:", e)
 
-    # Source 2: Fallback to ESPN Horse Racing page if HRN blocked Render's IP
+    # Source 2: Fallback to ESPN Horse Racing
     if not live_map:
         try:
-            r2 = requests.get(make_url("https://espn.com", "/horse-racing/"), headers=headers, timeout=10)
+            r2 = requests.get(ESPN_URL, headers=headers, timeout=10)
             txt = r2.text.lower()
             for t in TRACKS:
                 short = t["name"].replace(" Park", "").replace(" Downs", "").replace(" Racing", "").lower()
@@ -80,7 +78,7 @@ def fetch_weather(t):
         "forecast_days": 1
     }
     try:
-        data = requests.get(make_url("https://open-meteo.com", "/v1/forecast"), params=params, timeout=6).json()
+        data = requests.get(WEATHER_URL, params=params, timeout=6).json()
         h = data.get("hourly", {})
         hrs = [12, 13, 14, 15, 16, 17] if t["session"] == "day" else [17, 18, 19, 20, 21, 22]
         out = []
@@ -101,7 +99,7 @@ def fetch_weather(t):
 def build_track_card(args):
     t, cond_text = args
     ctry = "CAN" if t["code"] == "WO" else "USA"
-    eq_url = make_url("https://equibase.com", f"/static/latechanges/html/latechanges{t['code']}-{ctry}.html")
+    eq_url = f"https://equibase.com{t['code']}-{ctry}.html"
     item = t.copy()
     item["condition"] = cond_text
     item["is_off"] = False
@@ -123,12 +121,15 @@ def index():
 @app.route("/debug")
 def debug():
     headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/124.0.0.0"}
-    r1 = requests.get(make_url("https://horseracingnation.com", "/"), headers=headers, timeout=8)
-    return jsonify({
-        "hrn_status": r1.status_code,
-        "hrn_snippet": r1.text[:300],
-        "matched": get_live_racing_map()
-    })
+    info = {}
+    for name, url in [("hrn", HRN_URL), ("espn", ESPN_URL)]:
+        try:
+            r = requests.get(url, headers=headers, timeout=8)
+            info[name] = {"status": r.status_code, "snippet": r.text[:250]}
+        except Exception as e:
+            info[name] = {"error": str(e)}
+    info["matched"] = get_live_racing_map()
+    return jsonify(info)
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=5000)
