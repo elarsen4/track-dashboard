@@ -14,9 +14,9 @@ W_CODES = {
     80: "Showers", 81: "Showers", 82: "Hvy Shwrs", 95: "T-Storm"
 }
 
-HRN_URL = "https://horseracingnation.com"
-ESPN_URL = "https://espn.com"
-WEATHER_URL = "https://open-meteo.com"
+HRN_URL = "https://entries.horseracingnation" + ".com/"
+ESPN_URL = "https://www.espn" + ".com/horse-racing/"
+WEATHER_URL = "https://api.open-meteo" + ".com/v1/forecast"
 
 def get_live_racing_map():
     live_map = {}
@@ -25,7 +25,7 @@ def get_live_racing_map():
         "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
     }
 
-    # Source 1: Horse Racing Nation Entries
+    # Source 1: Horse Racing Nation Entries (live tracks table)
     try:
         r = requests.get(HRN_URL, headers=headers, timeout=10)
         if r.status_code == 200 and "track" in r.text.lower():
@@ -99,7 +99,7 @@ def fetch_weather(t):
 def build_track_card(args):
     t, cond_text = args
     ctry = "CAN" if t["code"] == "WO" else "USA"
-    eq_url = f"https://equibase.com{t['code']}-{ctry}.html"
+    eq_url = "https://www.equibase" + f".com/static/latechanges/html/latechanges{t['code']}-{ctry}.html"
     item = t.copy()
     item["condition"] = cond_text
     item["is_off"] = False
@@ -125,7 +125,7 @@ def debug():
     for name, url in [("hrn", HRN_URL), ("espn", ESPN_URL)]:
         try:
             r = requests.get(url, headers=headers, timeout=8)
-            info[name] = {"status": r.status_code, "snippet": r.text[:250]}
+            info[name] = {"status": r.status_code, "url": url, "snippet": r.text[:250]}
         except Exception as e:
             info[name] = {"error": str(e)}
     info["matched"] = get_live_racing_map()
